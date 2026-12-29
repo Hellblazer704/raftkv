@@ -517,6 +517,12 @@ Stated plainly, because an honest boundary is more useful than an implied one:
 
 ---
 
+## License
+
+[MIT](LICENSE)
+
+---
+
 <div align="center">
 
 **Built to be broken first.** Every claim here is backed by a test that tries
