@@ -150,6 +150,7 @@ func (rf *Raft) HandleAppendEntries(args *AppendEntriesArgs, reply *AppendEntrie
 	rf.state = Follower
 	rf.leaderID = args.LeaderID
 	rf.resetElectionTimer()
+	rf.extendVoteGuard()
 
 	prevIndex, prevTerm, entries := args.PrevLogIndex, args.PrevLogTerm, args.Entries
 

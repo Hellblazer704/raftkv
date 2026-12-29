@@ -134,6 +134,10 @@ type Raft struct {
 	// (see leaseread.go).
 	leaseFrom []time.Time
 
+	// voteGuardUntil is when this node may next vote for another candidate.
+	// Leader leases depend on it (see leaseread.go).
+	voteGuardUntil time.Time
+
 	electionDeadline time.Time
 	lastBroadcast    time.Time
 
@@ -173,6 +177,11 @@ func Make(me, n int, transport Transport, storage Storage, applyCh chan ApplyMsg
 	}
 	rf.currentTerm = hs.Term
 	rf.votedFor = hs.VotedFor
+	if hs.Term > 0 {
+		// The previous incarnation may have acknowledged a leader just before
+		// it crashed, and that leader's lease may still be running.
+		rf.extendVoteGuard()
+	}
 	if snapMeta.Index > 0 {
 		rf.log = &raftLog{entries: []Entry{{Index: snapMeta.Index, Term: snapMeta.Term}}}
 		rf.snapshot = snapData
@@ -278,6 +287,14 @@ func (rf *Raft) resetElectionTimer() {
 	d := rf.cfg.ElectionTimeoutMin + time.Duration(rf.rng.Int63n(int64(span)+1))
 	d = time.Duration(float64(d) * rf.cfg.ClockSkew)
 	rf.electionDeadline = time.Now().Add(d)
+}
+
+// extendVoteGuard makes this node refuse to vote for anyone else until
+// ElectionTimeoutMin (on its own, possibly skewed, clock) has passed. Called
+// whenever the current leader is heard from. Caller holds rf.mu.
+func (rf *Raft) extendVoteGuard() {
+	d := time.Duration(float64(rf.cfg.ElectionTimeoutMin) * rf.cfg.ClockSkew)
+	rf.voteGuardUntil = time.Now().Add(d)
 }
 
 // stepDown transitions to follower for a newer term (§5.1: "If a server

@@ -356,6 +356,67 @@ func TestStaleLeaseRejected(t *testing.T) {
 	}
 }
 
+// getFrom reads key from one specific replica, with no retries or redirects.
+func getFrom(tr kv.SimTransport, server int, key string, seq int64) (string, bool) {
+	reply := &kv.GetReply{}
+	ok := tr.Call(server, "KV.Get", &kv.GetArgs{Key: key, ClientID: 77, Seq: seq}, reply)
+	return reply.Value, ok && reply.Err == kv.OK
+}
+
+// TestNoStaleLeaseReadWhenRivalElected cuts only the link between the leader
+// and one follower. That follower times out and campaigns while the leader
+// still holds a lease backed by everyone else. If the others vote for it, two
+// leaders overlap: the rival commits a write, and the old leader answers a
+// lease read with the value from before it (BUGS.md #8).
+func TestNoStaleLeaseReadWhenRivalElected(t *testing.T) {
+	c := newCluster(5, 109, 0)
+	defer c.Shutdown()
+	ck := c.clerk()
+	ck.Put("k", "old")
+	time.Sleep(200 * time.Millisecond) // let heartbeats establish the lease
+
+	leader := c.Leader()
+	if leader == -1 {
+		t.Fatal("no leader")
+	}
+	rival := (leader + 1) % c.n
+	for i := 0; i < c.n; i++ {
+		c.net.SetGroup(i, sim.GroupAny) // everyone reaches everyone...
+	}
+	c.net.SetGroup(leader, 1) // ...except leader <-> rival
+	c.net.SetGroup(rival, 2)
+
+	tr := c.clientTransport()
+	if v, ok := getFrom(tr, leader, "k", 1); !ok || v != "old" {
+		t.Fatalf("leader read before the election = %q, %v", v, ok)
+	}
+
+	// Give the rival several election timeouts to try to win.
+	rivalRaft := c.servers[rival].Raft()
+	for end := time.Now().Add(2 * time.Second); time.Now().Before(end); time.Sleep(time.Millisecond) {
+		if _, isLeader := rivalRaft.GetState(); !isLeader {
+			continue
+		}
+		put := &kv.PutAppendReply{}
+		if !tr.Call(rival, "KV.PutAppend", &kv.PutAppendArgs{Key: "k", Value: "new", ClientID: 78, Seq: 1}, put) || put.Err != kv.OK {
+			continue
+		}
+		// The write is acknowledged, so every later read must see it.
+		if v, ok := getFrom(tr, leader, "k", 2); ok && v != "new" {
+			t.Fatalf("stale read: replica %d acknowledged k=new, then old leader %d answered k=%q", rival, leader, v)
+		}
+		break
+	}
+
+	// Refusing votes must not cost availability: once the leader is really
+	// gone, the others elect a replacement and accept writes.
+	c.net.SetEnabled(leader, false)
+	ck.Put("k", "after")
+	if v := ck.Get("k"); v != "after" {
+		t.Fatalf("after losing the leader, k=%q want after", v)
+	}
+}
+
 func TestCasBasic(t *testing.T) {
 	c := newCluster(3, 107, 0)
 	defer c.Shutdown()

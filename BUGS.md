@@ -188,3 +188,35 @@ of 8 in CI.
 **Lesson:** a verifier needs a memory budget as much as a time budget —
 "gives up honestly" must be an explicit state. And test workloads calibrated
 by wall-clock sleeps are calibrated to one machine's clock.
+
+---
+
+## 8. Stale lease reads: followers never actually refused to vote
+
+**Found:** code review after Phase 3. The chaos suite had not caught it.
+
+**Symptom:** a client could read an old value after a newer write to the same
+key had been acknowledged. `TestNoStaleLeaseReadWhenRivalElected` failed on
+20 of 20 runs before the fix.
+
+**Root cause:** a leader's lease assumes that followers refuse to vote for
+`ElectionTimeoutMin` after hearing from it. The comments and the README stated
+that rule, but `HandleRequestVote` did not implement it. If only the link
+between the leader and one follower failed, that follower timed out,
+campaigned, and won votes from nodes that had acknowledged the leader
+milliseconds earlier. Until the old leader next contacted one of those voters,
+both leaders were active: the new one committed writes while the old one
+answered reads from its lease.
+
+**Fix:** a node ignores vote requests for `ElectionTimeoutMin` after an
+AppendEntries or InstallSnapshot from the current leader, and for the same
+period after a restart, because a crash erases the memory of having
+acknowledged one (`raft/election.go`, `raft/raft.go`).
+
+**Why the tests missed it:** `TestStaleLeaseRejected` isolates the leader
+completely and waits for the lease to expire. The nemesis partitions nodes
+into groups, so it never cuts a single link. The bug needs a voter that can
+reach both leaders.
+
+**Lesson:** when a safety argument rests on what another node does, test that
+node's behaviour directly. A comment describing a rule is not the rule.

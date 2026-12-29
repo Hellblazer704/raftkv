@@ -13,7 +13,12 @@ import (
 // from local state without writing to the log — the optimization described
 // in Raft §8 / Ongaro's thesis §6.4.
 //
-// Two safety conditions, both enforced here:
+// The refusal is enforced by voteGuardUntil: set on every AppendEntries and
+// InstallSnapshot from the current leader, set again on restart (the node
+// cannot remember whether it had just acknowledged a leader), and checked
+// first in HandleRequestVote.
+//
+// Two more safety conditions, both enforced here:
 //
 //  1. The lease is measured from the *send* time of each acknowledged
 //     AppendEntries, the conservative end of the round trip, and lasts only

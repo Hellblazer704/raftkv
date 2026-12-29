@@ -78,6 +78,15 @@ func (rf *Raft) HandleRequestVote(args *RequestVoteArgs, reply *RequestVoteReply
 		reply.Term = rf.currentTerm
 		return
 	}
+	// Leader leases: a node that recently acknowledged a leader ignores
+	// candidates, and does not adopt their term either (thesis §4.2.3, §6.4.1).
+	// Voting here could elect a second leader while the first still serves
+	// lease reads. A leader needs no guard: if it votes, it steps down first
+	// and its lease goes with it.
+	if rf.state != Leader && time.Now().Before(rf.voteGuardUntil) {
+		reply.Term = rf.currentTerm
+		return
+	}
 	if args.Term > rf.currentTerm {
 		if !rf.stepDown(args.Term) {
 			return

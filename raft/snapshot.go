@@ -77,6 +77,7 @@ func (rf *Raft) HandleInstallSnapshot(args *InstallSnapshotArgs, reply *InstallS
 	rf.state = Follower
 	rf.leaderID = args.LeaderID
 	rf.resetElectionTimer()
+	rf.extendVoteGuard()
 
 	// Stale snapshot: we've already committed past it. Applying it would
 	// rewind the service's state machine.

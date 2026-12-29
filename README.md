@@ -218,7 +218,13 @@ flowchart TD
     A --> R
 ```
 
-Two safety conditions, both enforced in `raft/leaseread.go`, and both
+The refusal to vote is the part that makes a lease mean anything, so
+`HandleRequestVote` checks it before anything else, and a restarted node waits
+out the same period in case it had just acknowledged a leader. An earlier
+version left this check out and could serve stale reads
+([BUGS.md #8](BUGS.md)); `TestNoStaleLeaseReadWhenRivalElected` reproduces it.
+
+Two more safety conditions, both enforced in `raft/leaseread.go`, and both
 non-obvious:
 
 1. **The lease is measured from the RPC *send* time**, not receive time — the
